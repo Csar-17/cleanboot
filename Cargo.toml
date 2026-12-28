@@ -1,0 +1,14 @@
+[package]
+name = "cleanboot"
+version = "0.1.0"
+edition = "2024"
+description = "Gestor visual seguro de inicio, servicios y tareas programadas en Windows"
+license = "MIT"
+
+[dependencies]
+# Crates previstos: eframe / egui, windows, serde, serde_json, chrono
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

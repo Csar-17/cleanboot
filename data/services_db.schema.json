@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Csar-17/cleanboot/schemas/services_db.schema.json",
+  "title": "Catálogo de Servicios de Windows - CleanBoot",
+  "description": "Esquema básico para validar entradas de servicios con nombre, descripción, impacto y nivel de riesgo.",
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["nombre", "descripcion", "impacto", "riesgo"],
+    "additionalProperties": false,
+    "properties": {
+      "nombre": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Nombre técnico o descriptivo del servicio de Windows."
+      },
+      "descripcion": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Explicación breve de la responsabilidad del servicio."
+      },
+      "impacto": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Impacto esperado en el sistema si se desactiva o modifica."
+      },
+      "riesgo": {
+        "type": "string",
+        "enum": ["Seguro", "Depende", "Crítico"],
+        "description": "Clasificación de riesgo al modificar el servicio."
+      }
+    }
+  }
+}
