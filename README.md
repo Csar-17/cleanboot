@@ -2,6 +2,8 @@
 
 Gestor minimalista, transparente y **reversible** de elementos de inicio, tareas programadas y servicios de Windows escrito en Rust (`eframe` + `glow`, sin `wgpu`, sin telemetría y con **0 ms de CPU en reposo**).
 
+> **Nota sobre Windows SmartScreen:** los ejecutables de *Releases* no incluyen firma digital comercial, por lo que Windows puede mostrar una advertencia al abrirlos por primera vez (*Más información → Ejecutar de todas formas*). El código fuente completo está disponible en este repositorio si prefieres compilarlo tú mismo.
+
 ## Características principales (v0.2.0)
 
 - **Inicio (`Run`, `RunOnce`, `WOW6432Node` y carpetas `Startup`):** lectura y alternancia reversible mediante `StartupApproved`, inspección de ejecutables, resolución de `.lnk`, detección de rutas rotas (`No encontrado`) y metadatos PE (`CompanyName` / `FileDescription`).
@@ -39,3 +41,10 @@ cargo build --release
 
 - Crea un archivo vacío llamado `portable` junto a `cleanboot.exe` para guardar los respaldos en `./backups/` en lugar de `%APPDATA%\cleanboot\backups\`.
 - Ejecuta `cleanboot.exe --counts` para consultar por consola los totales detectados y las sugerencias en modo solo lectura sin abrir ventana ni modificar el sistema.
+
+## Otras herramientas de la suite
+
+- [`fastview`](https://github.com/Csar-17/fastview) — visor de imágenes ligero (`glow`).
+- [`fastshot`](https://github.com/Csar-17/fastshot) — capturas nativas Win32 con *Pin to screen*.
+- [`linkpull`](https://github.com/Csar-17/linkpull) — descargador de vídeo/audio sobre `yt-dlp` y `ffmpeg`.
+- [`logpeek`](https://github.com/Csar-17/logpeek) — visor de logs pesados *(en pausa en `v0.1.0`)*.
