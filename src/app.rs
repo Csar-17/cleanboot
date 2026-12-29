@@ -1,6 +1,7 @@
 //! Estado principal de CleanBoot: coordinación entre hilo secundario, respaldos e interfaz.
 
 use std::{
+    path::Path,
     sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
@@ -11,14 +12,19 @@ use eframe::egui::{
 };
 
 use crate::{
-    backup::{BackupRecord, BackupStore, describe_previous_state},
+    backup::{
+        self, BackupRecord, BackupStore, describe_previous_state, move_file_preserving,
+        reg_backup_file_path, startup_removed_file_path, xml_backup_file_path,
+    },
     export::{self, ExportFormat},
     model::{
-        BackupPreviousState, EntryCategory, RegistryHive, ServiceStartMode, SystemSnapshot, TabId,
+        BackupPreviousState, BinaryStatus, EntryCategory, RegistryHive, ServiceStartMode,
+        StartupSourceKind, SystemSnapshot, TabId,
     },
     paths::VersionCache,
     services::{self, ServiceOpError},
     startup::{self, StartupOpError},
+    suggestions::{self, SuggestionCandidate, SuggestionOp},
     tasks::{self, TaskOpError},
     ui::{
         self, ACCENT, BORDER, DANGER, MUTED, PANEL, UiAction, WARNING,
@@ -234,6 +240,19 @@ impl CleanBootApp {
                 }
             },
             UiAction::Export(fmt) => self.run_export(fmt),
+            UiAction::OpenSuggestions => {
+                let report = suggestions::analyze_snapshot(&self.snapshot);
+                self.modal = Some(ModalState::Suggestions(report));
+            }
+            UiAction::ApplySuggestions(selected) => {
+                if !selected.is_empty() {
+                    let requires_admin = selected.iter().any(|c| c.requires_admin);
+                    self.modal = Some(ModalState::ConfirmSuggestionsBatch {
+                        selected,
+                        requires_admin,
+                    });
+                }
+            }
             UiAction::SelectItem(id) => {
                 self.selected_id = id;
             }
@@ -250,6 +269,29 @@ impl CleanBootApp {
                     });
                 }
             }
+            UiAction::RequestDeleteStartup(id) => {
+                if let Some(item) = self.snapshot.startup.iter().find(|i| i.id == id)
+                    && item.binary_status == BinaryStatus::Missing
+                {
+                    let backup_note = match &item.source {
+                        StartupSourceKind::StartupFolder { .. } => format!(
+                            "Se moverá a {}",
+                            backup::startup_removed_dir(self.backup_store.dir()).display()
+                        ),
+                        StartupSourceKind::RegistryRun { .. } => format!(
+                            "Se guardará el valor y clave .reg + JSON en {}",
+                            self.backup_store.dir().display()
+                        ),
+                    };
+                    self.modal = Some(ModalState::ConfirmDeleteStartup {
+                        item_id: item.id.clone(),
+                        name: item.name.clone(),
+                        location: item.location_path.clone(),
+                        backup_note,
+                        requires_admin: item.requires_admin,
+                    });
+                }
+            }
             UiAction::RequestToggleTask(id) => {
                 if let Some(task) = self.snapshot.tasks.iter().find(|t| t.id == id) {
                     self.modal = Some(ModalState::ConfirmToggleTask {
@@ -257,6 +299,22 @@ impl CleanBootApp {
                         name: task.name.clone(),
                         task_path: task.task_path.clone(),
                         target_enabled: !task.enabled,
+                        requires_admin: task.requires_admin,
+                    });
+                }
+            }
+            UiAction::RequestDeleteTask(id) => {
+                if let Some(task) = self.snapshot.tasks.iter().find(|t| t.id == id)
+                    && task.binary_status == BinaryStatus::Missing
+                {
+                    self.modal = Some(ModalState::ConfirmDeleteTask {
+                        task_id: task.id.clone(),
+                        name: task.name.clone(),
+                        task_path: task.task_path.clone(),
+                        backup_note: format!(
+                            "Se exportará su XML completo en {}",
+                            self.backup_store.dir().display()
+                        ),
                         requires_admin: task.requires_admin,
                     });
                 }
@@ -278,15 +336,38 @@ impl CleanBootApp {
                     });
                 }
             }
+            UiAction::RequestDeleteService(id) => {
+                if let Some(svc) = self.snapshot.services.iter().find(|s| s.id == id)
+                    && !svc.protected
+                    && svc.binary_status == BinaryStatus::Missing
+                {
+                    self.modal = Some(ModalState::ConfirmDeleteService {
+                        service_id: svc.id.clone(),
+                        service_name: svc.service_name.clone(),
+                        display_name: svc.display_name.clone(),
+                        registry_key: services::service_registry_key(&svc.service_name),
+                        backup_note: format!(
+                            "Se exportará un .reg + snapshot JSON en {}",
+                            self.backup_store.dir().display()
+                        ),
+                    });
+                }
+            }
             UiAction::RequestRestoreBackup(path) => {
                 if let Some(rec) = self.backups.iter().find(|b| b.file_path == path) {
                     let s = &rec.snapshot;
                     let requires_admin = match &s.previous_state {
-                        BackupPreviousState::StartupApproved { hive, .. } => {
+                        BackupPreviousState::StartupApproved { hive, .. }
+                        | BackupPreviousState::DeletedStartupRegistry { hive, .. } => {
                             *hive == RegistryHive::Hklm
                         }
+                        BackupPreviousState::DeletedStartupFile { approved_hive, .. } => {
+                            *approved_hive == RegistryHive::Hklm
+                        }
                         BackupPreviousState::ScheduledTask { .. }
-                        | BackupPreviousState::WindowsService { .. } => true,
+                        | BackupPreviousState::DeletedScheduledTask { .. }
+                        | BackupPreviousState::WindowsService { .. }
+                        | BackupPreviousState::DeletedService { .. } => true,
                     };
                     self.modal = Some(ModalState::ConfirmRestore {
                         file_path: rec.file_path.clone(),
@@ -480,7 +561,119 @@ impl CleanBootApp {
                     wake.request_repaint();
                 });
             }
-            ModalState::AccessDenied { .. } => {}
+            ModalState::ConfirmDeleteStartup { item_id, .. } => {
+                let Some(item) = self
+                    .snapshot
+                    .startup
+                    .iter()
+                    .find(|i| i.id == item_id)
+                    .cloned()
+                else {
+                    return;
+                };
+                let (tx, rx) = mpsc::channel();
+                self.worker_rx = Some(rx);
+                self.busy = true;
+                std::thread::spawn(move || {
+                    let outcome = apply_startup_delete(&store, &item);
+                    let (snapshot, backups) = if outcome.is_ok() {
+                        (
+                            Some(run_full_scan(&cache)),
+                            Some(store.list().unwrap_or_default()),
+                        )
+                    } else {
+                        (None, None)
+                    };
+                    let _ = tx.send(WorkerResult::Mutated {
+                        outcome,
+                        snapshot,
+                        backups,
+                    });
+                    wake.request_repaint();
+                });
+            }
+            ModalState::ConfirmDeleteTask { task_id, .. } => {
+                let Some(task) = self
+                    .snapshot
+                    .tasks
+                    .iter()
+                    .find(|t| t.id == task_id)
+                    .cloned()
+                else {
+                    return;
+                };
+                let (tx, rx) = mpsc::channel();
+                self.worker_rx = Some(rx);
+                self.busy = true;
+                std::thread::spawn(move || {
+                    let outcome = apply_task_delete(&store, &task);
+                    let (snapshot, backups) = if outcome.is_ok() {
+                        (
+                            Some(run_full_scan(&cache)),
+                            Some(store.list().unwrap_or_default()),
+                        )
+                    } else {
+                        (None, None)
+                    };
+                    let _ = tx.send(WorkerResult::Mutated {
+                        outcome,
+                        snapshot,
+                        backups,
+                    });
+                    wake.request_repaint();
+                });
+            }
+            ModalState::ConfirmDeleteService { service_id, .. } => {
+                let Some(svc) = self
+                    .snapshot
+                    .services
+                    .iter()
+                    .find(|s| s.id == service_id)
+                    .cloned()
+                else {
+                    return;
+                };
+                let (tx, rx) = mpsc::channel();
+                self.worker_rx = Some(rx);
+                self.busy = true;
+                std::thread::spawn(move || {
+                    let outcome = apply_service_delete(&store, &svc);
+                    let (snapshot, backups) = if outcome.is_ok() {
+                        (
+                            Some(run_full_scan(&cache)),
+                            Some(store.list().unwrap_or_default()),
+                        )
+                    } else {
+                        (None, None)
+                    };
+                    let _ = tx.send(WorkerResult::Mutated {
+                        outcome,
+                        snapshot,
+                        backups,
+                    });
+                    wake.request_repaint();
+                });
+            }
+            ModalState::ConfirmSuggestionsBatch { selected, .. } => {
+                let snapshot_clone = self.snapshot.clone();
+                let (tx, rx) = mpsc::channel();
+                self.worker_rx = Some(rx);
+                self.busy = true;
+                std::thread::spawn(move || {
+                    let outcome = apply_suggestions_batch(&store, &snapshot_clone, &selected);
+                    let (snapshot, backups) = (
+                        Some(run_full_scan(&cache)),
+                        Some(store.list().unwrap_or_default()),
+                    );
+                    let _ = tx.send(WorkerResult::Mutated {
+                        outcome,
+                        snapshot,
+                        backups,
+                    });
+                    wake.request_repaint();
+                });
+            }
+            ModalState::Suggestions(_) | ModalState::AccessDenied { .. } => {}
         }
     }
 
@@ -614,7 +807,7 @@ impl eframe::App for CleanBootApp {
                 }
             });
 
-        if let Some(modal) = &self.modal
+        if let Some(modal) = &mut self.modal
             && let Some(a) = show_modal(&ctx, modal, self.elevated)
         {
             pending_action = Some(a);
@@ -835,11 +1028,419 @@ fn apply_backup_restore(
                     }
                 })?;
         }
+        BackupPreviousState::DeletedStartupRegistry {
+            hive,
+            run_subkey,
+            value_name,
+            value_type_expand,
+            raw_command,
+            approved_subkey,
+            had_approved,
+            approved_bytes,
+            ..
+        } => {
+            startup::restore_deleted_run_value(
+                *hive,
+                run_subkey,
+                value_name,
+                *value_type_expand,
+                raw_command,
+                approved_subkey.as_deref(),
+                *had_approved,
+                approved_bytes.as_deref(),
+            )
+            .map_err(map_startup_err)?;
+        }
+        BackupPreviousState::DeletedStartupFile {
+            original_path,
+            moved_backup_path,
+            file_name,
+            approved_hive,
+            approved_subkey,
+            had_approved,
+            approved_bytes,
+        } => {
+            let src = Path::new(moved_backup_path);
+            let dst = Path::new(original_path);
+            if !src.is_file() {
+                return Err(MutationError::Other(format!(
+                    "No se encontró el archivo respaldado en {moved_backup_path}"
+                )));
+            }
+            move_file_preserving(src, dst).map_err(MutationError::Other)?;
+            if *had_approved {
+                let _ = startup::restore_startup_approved(
+                    *approved_hive,
+                    approved_subkey,
+                    file_name,
+                    true,
+                    approved_bytes.as_deref(),
+                );
+            }
+        }
+        BackupPreviousState::DeletedScheduledTask {
+            task_path,
+            xml_backup_file,
+        } => {
+            tasks::restore_task_from_xml(task_path, Path::new(xml_backup_file)).map_err(|err| {
+                match err {
+                    TaskOpError::AccessDenied(m) => MutationError::AccessDenied(m),
+                    TaskOpError::Other(m) => MutationError::Other(m),
+                }
+            })?;
+        }
+        BackupPreviousState::DeletedService {
+            reg_backup_file, ..
+        } => {
+            services::restore_service_from_reg(Path::new(reg_backup_file)).map_err(
+                |err| match err {
+                    ServiceOpError::AccessDenied(m) => MutationError::AccessDenied(m),
+                    ServiceOpError::Protected(m) | ServiceOpError::Other(m) => {
+                        MutationError::Other(m)
+                    }
+                },
+            )?;
+        }
     }
 
     let _ = store.mark_restored(record);
     Ok(MutationSuccess {
         notice: format!("Estado previo de {item_name} restaurado correctamente."),
+    })
+}
+
+fn apply_startup_delete(
+    store: &BackupStore,
+    item: &crate::model::StartupItem,
+) -> Result<MutationSuccess, MutationError> {
+    if item.binary_status != BinaryStatus::Missing {
+        return Err(MutationError::Other(
+            "Solo se permite eliminar entradas cuya ruta ejecutiva no existe.".to_owned(),
+        ));
+    }
+
+    match &item.source {
+        StartupSourceKind::RegistryRun {
+            hive,
+            run_subkey,
+            value_name,
+            approved_subkey,
+            ..
+        } => {
+            let (value_type_expand, raw_command) =
+                startup::read_run_value_exact(*hive, run_subkey, value_name)
+                    .map_err(map_startup_err)?;
+            let approved_bytes = approved_subkey.as_deref().and_then(|sub| {
+                startup::read_approved_value(*hive, sub, value_name)
+                    .ok()
+                    .flatten()
+            });
+            let had_approved = approved_bytes.is_some();
+            let backup_id = store.next_backup_id(&item.name);
+            let reg_path = reg_backup_file_path(store.dir(), &backup_id);
+            startup::export_run_key_reg(*hive, run_subkey, &reg_path).map_err(map_startup_err)?;
+
+            let backup = match store.create_with_id_and_save(
+                backup_id,
+                EntryCategory::Startup,
+                item.name.clone(),
+                item.location_path.clone(),
+                "Eliminada entrada huérfana de registro",
+                BackupPreviousState::DeletedStartupRegistry {
+                    hive: *hive,
+                    run_subkey: run_subkey.clone(),
+                    value_name: value_name.clone(),
+                    value_type_expand,
+                    raw_command,
+                    approved_subkey: approved_subkey.clone(),
+                    had_approved,
+                    approved_bytes,
+                    reg_backup_file: Some(reg_path.to_string_lossy().into_owned()),
+                },
+            ) {
+                Ok(b) => b,
+                Err(err) => {
+                    store.remove_file(&reg_path);
+                    return Err(MutationError::Other(err));
+                }
+            };
+
+            if let Err(err) = startup::delete_run_value(*hive, run_subkey, value_name) {
+                store.remove_file(&backup.file_path);
+                store.remove_file(&reg_path);
+                return Err(map_startup_err(err));
+            }
+            Ok(MutationSuccess {
+                notice: format!(
+                    "Entrada huérfana {} eliminada del registro (respaldo guardado).",
+                    item.name
+                ),
+            })
+        }
+        StartupSourceKind::StartupFolder {
+            file_path,
+            file_name,
+            approved_hive,
+            approved_subkey,
+        } => {
+            let src = Path::new(file_path);
+            if !src.is_file() {
+                return Err(MutationError::Other(format!(
+                    "El archivo de inicio ya no existe: {file_path}"
+                )));
+            }
+            let approved_bytes =
+                startup::read_approved_value(*approved_hive, approved_subkey, file_name)
+                    .ok()
+                    .flatten();
+            let had_approved = approved_bytes.is_some();
+            let backup_id = store.next_backup_id(&item.name);
+            let dst = startup_removed_file_path(store.dir(), &backup_id, file_name);
+            move_file_preserving(src, &dst).map_err(|msg| {
+                if msg.to_ascii_lowercase().contains("acceso denegado") {
+                    MutationError::AccessDenied(msg)
+                } else {
+                    MutationError::Other(msg)
+                }
+            })?;
+
+            if let Err(err) = store.create_with_id_and_save(
+                backup_id,
+                EntryCategory::Startup,
+                item.name.clone(),
+                item.location_path.clone(),
+                "Movido acceso directo huérfano a backups/startup_removed",
+                BackupPreviousState::DeletedStartupFile {
+                    original_path: file_path.clone(),
+                    moved_backup_path: dst.to_string_lossy().into_owned(),
+                    file_name: file_name.clone(),
+                    approved_hive: *approved_hive,
+                    approved_subkey: approved_subkey.clone(),
+                    had_approved,
+                    approved_bytes,
+                },
+            ) {
+                let _ = move_file_preserving(&dst, src);
+                return Err(MutationError::Other(err));
+            }
+
+            Ok(MutationSuccess {
+                notice: format!(
+                    "{} movido a backups/startup_removed/ (restaurable).",
+                    item.name
+                ),
+            })
+        }
+    }
+}
+
+fn apply_task_delete(
+    store: &BackupStore,
+    task: &crate::model::TaskItem,
+) -> Result<MutationSuccess, MutationError> {
+    if task.binary_status != BinaryStatus::Missing {
+        return Err(MutationError::Other(
+            "Solo se permite eliminar tareas cuya ruta ejecutiva no existe.".to_owned(),
+        ));
+    }
+
+    let backup_id = store.next_backup_id(&task.name);
+    let xml_path = xml_backup_file_path(store.dir(), &backup_id);
+    tasks::export_task_xml(&task.task_path, &xml_path).map_err(|err| match err {
+        TaskOpError::AccessDenied(m) => MutationError::AccessDenied(m),
+        TaskOpError::Other(m) => MutationError::Other(m),
+    })?;
+
+    let backup = match store.create_with_id_and_save(
+        backup_id,
+        EntryCategory::Task,
+        task.name.clone(),
+        task.task_path.clone(),
+        "Eliminada tarea huérfana (XML respaldado)",
+        BackupPreviousState::DeletedScheduledTask {
+            task_path: task.task_path.clone(),
+            xml_backup_file: xml_path.to_string_lossy().into_owned(),
+        },
+    ) {
+        Ok(b) => b,
+        Err(err) => {
+            store.remove_file(&xml_path);
+            return Err(MutationError::Other(err));
+        }
+    };
+
+    if let Err(err) = tasks::delete_task(&task.task_path) {
+        store.remove_file(&backup.file_path);
+        store.remove_file(&xml_path);
+        return Err(match err {
+            TaskOpError::AccessDenied(m) => MutationError::AccessDenied(m),
+            TaskOpError::Other(m) => MutationError::Other(m),
+        });
+    }
+
+    Ok(MutationSuccess {
+        notice: format!(
+            "Tarea huérfana {} eliminada (XML respaldado en Respaldos).",
+            task.name
+        ),
+    })
+}
+
+fn apply_service_delete(
+    store: &BackupStore,
+    svc: &crate::model::ServiceItem,
+) -> Result<MutationSuccess, MutationError> {
+    if svc.protected {
+        return Err(MutationError::Other(format!(
+            "Acción bloqueada: {} es un servicio protegido.",
+            svc.service_name
+        )));
+    }
+    if svc.binary_status != BinaryStatus::Missing {
+        return Err(MutationError::Other(
+            "Solo se permite eliminar servicios huérfanos cuya ruta ejecutiva no existe."
+                .to_owned(),
+        ));
+    }
+    if svc.run_state != crate::model::ServiceRunState::Stopped {
+        return Err(MutationError::Other(format!(
+            "El servicio {} sigue en estado '{}'. Detenlo o deshabilítalo antes de eliminarlo.",
+            svc.display_name,
+            svc.run_state.label()
+        )));
+    }
+
+    let backup_id = store.next_backup_id(&svc.service_name);
+    let reg_path = reg_backup_file_path(store.dir(), &backup_id);
+    services::export_service_registry(&svc.service_name, &reg_path).map_err(|err| match err {
+        ServiceOpError::AccessDenied(m) => MutationError::AccessDenied(m),
+        ServiceOpError::Protected(m) | ServiceOpError::Other(m) => MutationError::Other(m),
+    })?;
+
+    let backup = match store.create_with_id_and_save(
+        backup_id,
+        EntryCategory::Service,
+        svc.display_name.clone(),
+        svc.service_name.clone(),
+        "Eliminado servicio huérfano (.reg respaldado)",
+        BackupPreviousState::DeletedService {
+            service_name: svc.service_name.clone(),
+            display_name: svc.display_name.clone(),
+            reg_backup_file: reg_path.to_string_lossy().into_owned(),
+        },
+    ) {
+        Ok(b) => b,
+        Err(err) => {
+            store.remove_file(&reg_path);
+            return Err(MutationError::Other(err));
+        }
+    };
+
+    if let Err(err) = services::delete_service(
+        &svc.service_name,
+        svc.run_state,
+        svc.executable_path.as_deref(),
+        svc.company.as_deref(),
+        svc.start_mode,
+    ) {
+        store.remove_file(&backup.file_path);
+        store.remove_file(&reg_path);
+        return Err(match err {
+            ServiceOpError::AccessDenied(m) => MutationError::AccessDenied(m),
+            ServiceOpError::Protected(m) | ServiceOpError::Other(m) => MutationError::Other(m),
+        });
+    }
+
+    Ok(MutationSuccess {
+        notice: format!(
+            "Servicio huérfano {} eliminado (clave .reg respaldada).",
+            svc.display_name
+        ),
+    })
+}
+
+fn apply_suggestions_batch(
+    store: &BackupStore,
+    snapshot: &SystemSnapshot,
+    selected: &[SuggestionCandidate],
+) -> Result<MutationSuccess, MutationError> {
+    let mut ok_count = 0usize;
+    let mut errors = Vec::new();
+    let mut denied_msg: Option<String> = None;
+
+    for cand in selected {
+        let res = match &cand.op {
+            SuggestionOp::DeleteOrphan { category, item_id } => match category {
+                EntryCategory::Startup => snapshot
+                    .startup
+                    .iter()
+                    .find(|i| &i.id == item_id)
+                    .map(|item| apply_startup_delete(store, item))
+                    .unwrap_or_else(|| Err(MutationError::Other("Entrada no encontrada.".into()))),
+                EntryCategory::Task => snapshot
+                    .tasks
+                    .iter()
+                    .find(|t| &t.id == item_id)
+                    .map(|task| apply_task_delete(store, task))
+                    .unwrap_or_else(|| Err(MutationError::Other("Tarea no encontrada.".into()))),
+                EntryCategory::Service => snapshot
+                    .services
+                    .iter()
+                    .find(|s| &s.id == item_id)
+                    .map(|svc| apply_service_delete(store, svc))
+                    .unwrap_or_else(|| Err(MutationError::Other("Servicio no encontrado.".into()))),
+            },
+            SuggestionOp::SetServiceManual { service_id } => snapshot
+                .services
+                .iter()
+                .find(|s| &s.id == service_id)
+                .map(|svc| apply_service_change(store, svc, ServiceStartMode::Manual))
+                .unwrap_or_else(|| Err(MutationError::Other("Servicio no encontrado.".into()))),
+            SuggestionOp::DisableService { service_id } => snapshot
+                .services
+                .iter()
+                .find(|s| &s.id == service_id)
+                .map(|svc| apply_service_change(store, svc, ServiceStartMode::Disabled))
+                .unwrap_or_else(|| Err(MutationError::Other("Servicio no encontrado.".into()))),
+            SuggestionOp::DisableTask { task_id } => snapshot
+                .tasks
+                .iter()
+                .find(|t| &t.id == task_id)
+                .map(|task| apply_task_toggle(store, task, false))
+                .unwrap_or_else(|| Err(MutationError::Other("Tarea no encontrada.".into()))),
+        };
+
+        match res {
+            Ok(_) => ok_count += 1,
+            Err(MutationError::AccessDenied(m)) => {
+                if denied_msg.is_none() {
+                    denied_msg = Some(m);
+                }
+            }
+            Err(MutationError::Other(m)) => errors.push(format!("{}: {m}", cand.title)),
+        }
+    }
+
+    if let Some(m) = denied_msg {
+        if ok_count == 0 {
+            return Err(MutationError::AccessDenied(m));
+        }
+        return Err(MutationError::AccessDenied(format!(
+            "Se aplicaron {ok_count} cambios, pero uno requirió Administrador: {m}"
+        )));
+    }
+    if !errors.is_empty() {
+        return Err(MutationError::Other(format!(
+            "Aplicados {ok_count}/{} cambios. Errores: {}",
+            selected.len(),
+            errors.join(" | ")
+        )));
+    }
+
+    Ok(MutationSuccess {
+        notice: format!(
+            "Sugerencias aplicadas: {ok_count} cambios completados (con respaldo individual previo)."
+        ),
     })
 }
 

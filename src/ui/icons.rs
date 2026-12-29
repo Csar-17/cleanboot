@@ -14,6 +14,8 @@ pub enum Icon {
     FolderOpen,
     Restore,
     Warning,
+    Sparkles,
+    Trash,
 }
 
 pub fn paint(icon: Icon, painter: &Painter, rect: Rect, color: Color32) {
@@ -138,6 +140,24 @@ pub fn paint(icon: Icon, painter: &Painter, rect: Rect, color: Color32) {
             painter.add(Shape::closed_line(tri, stroke));
             painter.line(vec![p(0.50, 0.38), p(0.50, 0.58)], stroke);
             painter.circle_filled(p(0.50, 0.70), (side * 0.06).clamp(1.0, 1.8), color);
+        }
+        Icon::Sparkles => {
+            painter.line(vec![p(0.46, 0.16), p(0.46, 0.78)], stroke);
+            painter.line(vec![p(0.15, 0.47), p(0.77, 0.47)], stroke);
+            painter.line(vec![p(0.72, 0.18), p(0.72, 0.34)], stroke);
+            painter.line(vec![p(0.64, 0.26), p(0.80, 0.26)], stroke);
+        }
+        Icon::Trash => {
+            painter.line(vec![p(0.20, 0.28), p(0.80, 0.28)], stroke);
+            painter.line(vec![p(0.38, 0.16), p(0.62, 0.16)], stroke);
+            painter.rect_stroke(
+                Rect::from_min_max(p(0.28, 0.32), p(0.72, 0.84)),
+                1.5,
+                stroke,
+                eframe::egui::StrokeKind::Middle,
+            );
+            painter.line(vec![p(0.42, 0.44), p(0.42, 0.72)], stroke);
+            painter.line(vec![p(0.58, 0.44), p(0.58, 0.72)], stroke);
         }
     }
 }

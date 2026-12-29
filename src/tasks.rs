@@ -472,6 +472,184 @@ pub fn build_task_item(task: ParsedTask, cache: &mut VersionCache) -> TaskItem {
     }
 }
 
+pub fn task_xml_export_args(task_path: &str) -> Vec<String> {
+    vec![
+        "/query".to_owned(),
+        "/tn".to_owned(),
+        task_path.to_owned(),
+        "/xml".to_owned(),
+    ]
+}
+
+pub fn task_delete_args(task_path: &str) -> Vec<String> {
+    vec![
+        "/delete".to_owned(),
+        "/tn".to_owned(),
+        task_path.to_owned(),
+        "/f".to_owned(),
+    ]
+}
+
+pub fn task_create_from_xml_args(task_path: &str, xml_file: &std::path::Path) -> Vec<String> {
+    vec![
+        "/create".to_owned(),
+        "/tn".to_owned(),
+        task_path.to_owned(),
+        "/xml".to_owned(),
+        xml_file.to_string_lossy().into_owned(),
+        "/f".to_owned(),
+    ]
+}
+
+pub fn export_task_xml(task_path: &str, dest_xml: &std::path::Path) -> Result<(), TaskOpError> {
+    #[cfg(not(windows))]
+    {
+        let _ = (task_path, dest_xml);
+        Err(TaskOpError::Other("Solo disponible en Windows.".to_owned()))
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+
+        let args = task_xml_export_args(task_path);
+        let output = Command::new("schtasks.exe")
+            .args(&args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|err| {
+                TaskOpError::Other(format!("Error al ejecutar schtasks /query: {err}"))
+            })?;
+
+        if !output.status.success() || output.stdout.is_empty() {
+            let stderr = decode_schtasks_output(&output.stderr);
+            let stdout = decode_schtasks_output(&output.stdout);
+            let combined = format!("{stderr} {stdout}").trim().to_owned();
+            let lower = combined.to_ascii_lowercase();
+            if lower.contains("acceso denegado") || lower.contains("access is denied") {
+                return Err(TaskOpError::AccessDenied(format!(
+                    "Acceso denegado al exportar XML de la tarea {task_path}."
+                )));
+            }
+            return Err(TaskOpError::Other(if combined.is_empty() {
+                format!("No se pudo exportar XML de la tarea {task_path}.")
+            } else {
+                combined
+            }));
+        }
+
+        let xml = decode_schtasks_output(&output.stdout);
+        if !xml.contains("<Task") {
+            return Err(TaskOpError::Other(format!(
+                "La exportación XML de {task_path} no contiene un nodo <Task> válido."
+            )));
+        }
+
+        if let Some(parent) = dest_xml.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| {
+                TaskOpError::Other(format!("No se pudo crear carpeta de respaldos: {err}"))
+            })?;
+        }
+        std::fs::write(dest_xml, xml.as_bytes()).map_err(|err| {
+            TaskOpError::Other(format!(
+                "No se pudo guardar respaldo XML en {}: {err}",
+                dest_xml.display()
+            ))
+        })?;
+        Ok(())
+    }
+}
+
+pub fn delete_task(task_path: &str) -> Result<(), TaskOpError> {
+    #[cfg(not(windows))]
+    {
+        let _ = task_path;
+        Err(TaskOpError::Other("Solo disponible en Windows.".to_owned()))
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+
+        let args = task_delete_args(task_path);
+        let output = Command::new("schtasks.exe")
+            .args(&args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|err| {
+                TaskOpError::Other(format!("Error al ejecutar schtasks /delete: {err}"))
+            })?;
+
+        if output.status.success() {
+            return Ok(());
+        }
+        let stderr = decode_schtasks_output(&output.stderr);
+        let stdout = decode_schtasks_output(&output.stdout);
+        let combined = format!("{stderr} {stdout}").trim().to_owned();
+        let lower = combined.to_ascii_lowercase();
+        if lower.contains("acceso denegado") || lower.contains("access is denied") {
+            return Err(TaskOpError::AccessDenied(format!(
+                "Acceso denegado al eliminar la tarea {task_path}. Reinicia CleanBoot como administrador."
+            )));
+        }
+        Err(TaskOpError::Other(if combined.is_empty() {
+            format!("schtasks /delete devolvió error para {task_path}.")
+        } else {
+            combined
+        }))
+    }
+}
+
+pub fn restore_task_from_xml(
+    task_path: &str,
+    xml_file: &std::path::Path,
+) -> Result<(), TaskOpError> {
+    if !xml_file.is_file() {
+        return Err(TaskOpError::Other(format!(
+            "No existe el archivo XML de respaldo: {}",
+            xml_file.display()
+        )));
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = task_path;
+        Err(TaskOpError::Other("Solo disponible en Windows.".to_owned()))
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+
+        let args = task_create_from_xml_args(task_path, xml_file);
+        let output = Command::new("schtasks.exe")
+            .args(&args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|err| {
+                TaskOpError::Other(format!("Error al ejecutar schtasks /create: {err}"))
+            })?;
+
+        if output.status.success() {
+            return Ok(());
+        }
+        let stderr = decode_schtasks_output(&output.stderr);
+        let stdout = decode_schtasks_output(&output.stdout);
+        let combined = format!("{stderr} {stdout}").trim().to_owned();
+        let lower = combined.to_ascii_lowercase();
+        if lower.contains("acceso denegado") || lower.contains("access is denied") {
+            return Err(TaskOpError::AccessDenied(format!(
+                "Acceso denegado al restaurar la tarea {task_path}. Reinicia CleanBoot como administrador."
+            )));
+        }
+        Err(TaskOpError::Other(if combined.is_empty() {
+            format!("schtasks /create devolvió error para {task_path}.")
+        } else {
+            combined
+        }))
+    }
+}
+
 pub fn set_task_enabled(task_path: &str, enable: bool) -> Result<(), TaskOpError> {
     #[cfg(not(windows))]
     {
@@ -633,5 +811,29 @@ mod tests {
             utf16.extend_from_slice(&code.to_le_bytes());
         }
         assert_eq!(decode_schtasks_output(&utf16), "Tarea ñó");
+    }
+
+    #[test]
+    fn builds_schtasks_backup_delete_and_restore_commands() {
+        let xml_path = std::path::Path::new(r"C:\Backups\tarea.xml");
+        assert_eq!(
+            task_xml_export_args(r"\MiApp\Update"),
+            vec!["/query", "/tn", r"\MiApp\Update", "/xml"]
+        );
+        assert_eq!(
+            task_delete_args(r"\MiApp\Update"),
+            vec!["/delete", "/tn", r"\MiApp\Update", "/f"]
+        );
+        assert_eq!(
+            task_create_from_xml_args(r"\MiApp\Update", xml_path),
+            vec![
+                "/create",
+                "/tn",
+                r"\MiApp\Update",
+                "/xml",
+                r"C:\Backups\tarea.xml",
+                "/f"
+            ]
+        );
     }
 }

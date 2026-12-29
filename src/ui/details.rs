@@ -141,6 +141,12 @@ fn show_startup_detail(ui: &mut Ui, item: &StartupItem) -> Option<UiAction> {
         ui.add_space(6.0);
     }
 
+    if item.binary_status == BinaryStatus::Missing
+        && delete_warning_button(ui, "Eliminar entrada huérfana (con respaldo)").clicked()
+    {
+        action = Some(UiAction::RequestDeleteStartup(item.id.clone()));
+    }
+
     if let Some(a) = common_copy_and_open_actions(
         ui,
         &item.raw_command,
@@ -216,6 +222,12 @@ fn show_task_detail(ui: &mut Ui, task: &TaskItem) -> Option<UiAction> {
         action = Some(UiAction::RequestToggleTask(task.id.clone()));
     }
     ui.add_space(6.0);
+
+    if task.binary_status == BinaryStatus::Missing
+        && delete_warning_button(ui, "Eliminar tarea huérfana (con respaldo)").clicked()
+    {
+        action = Some(UiAction::RequestDeleteTask(task.id.clone()));
+    }
 
     if let Some(a) = common_copy_and_open_actions(
         ui,
@@ -346,6 +358,22 @@ fn show_service_detail(ui: &mut Ui, svc: &ServiceItem) -> Option<UiAction> {
         ui.add_space(6.0);
     }
 
+    if !svc.protected && svc.binary_status == BinaryStatus::Missing {
+        if delete_warning_button(ui, "Eliminar servicio huérfano (con respaldo .reg)").clicked() {
+            action = Some(UiAction::RequestDeleteService(svc.id.clone()));
+        }
+        if svc.run_state != crate::model::ServiceRunState::Stopped {
+            ui.label(
+                RichText::new(
+                    "Aviso: el servicio sigue activo; detén o deshabilita antes de eliminar.",
+                )
+                .size(11.0)
+                .color(WARNING),
+            );
+            ui.add_space(4.0);
+        }
+    }
+
     if let Some(a) = common_copy_and_open_actions(
         ui,
         &svc.raw_command,
@@ -391,7 +419,7 @@ fn binary_status_section(
         .inner_margin(Margin::same(8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("Estado:").size(12.0).color(MUTED));
                 match status {
                     BinaryStatus::Found => badge(ui, "OK (archivo existe)", SUCCESS, SUCCESS_BG),
@@ -473,5 +501,24 @@ fn icon_button(ui: &mut Ui, icon: Icon, label: &str) -> egui::Response {
         vec2(12.0, 12.0),
     );
     icons::paint(icon, ui.painter(), icon_rect, color);
+    resp
+}
+
+fn delete_warning_button(ui: &mut Ui, label: &str) -> egui::Response {
+    let btn = Button::new(
+        RichText::new(format!("    {label}"))
+            .size(12.0)
+            .color(WARNING)
+            .strong(),
+    )
+    .fill(WARNING_BG)
+    .stroke(Stroke::new(1.0, WARNING.linear_multiply(0.5)));
+    let resp = ui.add_sized([ui.available_width(), 28.0], btn);
+    let icon_rect = egui::Rect::from_center_size(
+        pos2(resp.rect.left() + 14.0, resp.rect.center().y),
+        vec2(12.0, 12.0),
+    );
+    icons::paint(Icon::Trash, ui.painter(), icon_rect, WARNING);
+    ui.add_space(6.0);
     resp
 }

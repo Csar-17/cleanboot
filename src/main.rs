@@ -16,6 +16,7 @@ mod model;
 mod paths;
 mod services;
 mod startup;
+mod suggestions;
 mod tasks;
 mod ui;
 mod win_icons;
@@ -50,6 +51,7 @@ fn print_counts_readonly() -> ExitCode {
         .count();
     let services_protected = snap.services.iter().filter(|s| s.protected).count();
     let services_visible_default = snap.services.iter().filter(|s| !s.is_microsoft).count();
+    let suggestions = suggestions::analyze_snapshot(&snap);
 
     println!(
         "{}",
@@ -71,6 +73,23 @@ fn print_counts_readonly() -> ExitCode {
                 "en_ejecucion": services_running,
                 "protegidos": services_protected,
                 "terceros_visibles_por_defecto": services_visible_default,
+            },
+            "sugerencias": {
+                "manual_detenido_sin_cambios": suggestions.manual_stopped_count,
+                "grupo_a_huerfanos": suggestions.group_a_orphans.iter().map(|c| serde_json::json!({
+                    "titulo": c.title,
+                    "categoria": c.category_label,
+                    "subtitulo": c.subtitle,
+                    "accion": c.op.action_label(),
+                })).collect::<Vec<_>>(),
+                "grupo_b_curados": suggestions.group_b_curated.iter().map(|c| serde_json::json!({
+                    "titulo": c.title,
+                    "categoria": c.category_label,
+                    "estado_actual": c.current_state,
+                    "accion": c.op.action_label(),
+                    "riesgo": c.risk.label(),
+                    "efecto": c.side_effect_note,
+                })).collect::<Vec<_>>(),
             },
             "respaldos": backups,
             "avisos": snap.warnings,

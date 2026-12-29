@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/Csar-17/cleanboot/schemas/services_db.schema.json",
-  "title": "Catálogo de Servicios de Windows - CleanBoot",
-  "description": "Esquema básico para validar entradas de servicios con nombre, descripción, impacto y nivel de riesgo.",
+  "title": "Catálogo de Servicios y Tareas de Windows - CleanBoot",
+  "description": "Esquema para validar fichas curadas de servicios y patrones de tareas con categoría, acción sugerida, riesgo y efectos secundarios.",
   "type": "array",
   "items": {
     "type": "object",
@@ -12,22 +12,51 @@
       "nombre": {
         "type": "string",
         "minLength": 1,
-        "description": "Nombre técnico o descriptivo del servicio de Windows."
+        "description": "Nombre técnico o identificador principal del servicio o patrón de tarea."
+      },
+      "tipo": {
+        "type": "string",
+        "enum": ["Servicio", "Tarea"],
+        "description": "Tipo de entrada objetivo (por defecto Servicio)."
+      },
+      "patron": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Patrón opcional con comodines (*) para coincidir por nombre o ruta de tarea."
+      },
+      "categoria": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Categoría funcional (Actualizador, OEM / Hardware, Telemetría, etc.)."
       },
       "descripcion": {
         "type": "string",
         "minLength": 1,
-        "description": "Explicación breve de la responsabilidad del servicio."
+        "description": "Explicación breve de la responsabilidad de la entrada."
       },
       "impacto": {
         "type": "string",
         "minLength": 1,
         "description": "Impacto esperado en el sistema si se desactiva o modifica."
       },
+      "accion_sugerida": {
+        "type": "string",
+        "enum": ["Mantener", "Manual", "Deshabilitar", "EliminarSiNoSeUsa"],
+        "description": "Recomendación transparente para el asistente de Sugerencias."
+      },
       "riesgo": {
         "type": "string",
         "enum": ["Seguro", "Depende", "Crítico"],
-        "description": "Clasificación de riesgo al modificar el servicio."
+        "description": "Clasificación de riesgo al modificar la entrada."
+      },
+      "nota_efecto_secundario": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Detalle práctico de qué función o programa podría verse afectado."
+      },
+      "es_actualizador": {
+        "type": "boolean",
+        "description": "Indica si es un actualizador en segundo plano."
       }
     }
   }

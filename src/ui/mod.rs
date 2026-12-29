@@ -12,6 +12,7 @@ use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, Ui, ve
 use crate::{
     export::ExportFormat,
     model::{ServiceStartMode, TabId},
+    suggestions::SuggestionCandidate,
 };
 
 pub const BG: Color32 = Color32::from_rgb(14, 19, 25);
@@ -72,7 +73,10 @@ pub fn badge(ui: &mut Ui, label: &str, fg: Color32, bg: Color32) {
         .corner_radius(CornerRadius::same(5))
         .inner_margin(Margin::symmetric(6, 2))
         .show(ui, |ui| {
-            ui.label(RichText::new(label).size(11.0).color(fg).strong());
+            ui.add(
+                egui::Label::new(RichText::new(label).size(11.0).color(fg).strong())
+                    .wrap_mode(egui::TextWrapMode::Extend),
+            );
         });
 }
 
@@ -81,15 +85,20 @@ pub enum UiAction {
     SelectTab(TabId),
     Refresh,
     RelaunchAdmin,
+    OpenSuggestions,
     Export(ExportFormat),
     SelectItem(Option<String>),
     RequestToggleStartup(String),
+    RequestDeleteStartup(String),
     RequestToggleTask(String),
+    RequestDeleteTask(String),
     RequestServiceMode {
         service_id: String,
         target_mode: ServiceStartMode,
     },
+    RequestDeleteService(String),
     RequestRestoreBackup(PathBuf),
+    ApplySuggestions(Vec<SuggestionCandidate>),
     ConfirmModal,
     CancelModal,
     CopyText {

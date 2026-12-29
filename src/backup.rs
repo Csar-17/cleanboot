@@ -54,6 +54,14 @@ impl BackupStore {
         Ok(dest)
     }
 
+    /// Genera un identificador único de respaldo para coordinar JSON y archivos auxiliares (`.reg`/`.xml`).
+    pub fn next_backup_id(&self, item_name: &str) -> String {
+        let (_, _, file_stamp) = current_timestamps();
+        let seq = NEXT_SEQ.fetch_add(1, Ordering::Relaxed);
+        let slug = sanitize_slug(item_name);
+        format!("{file_stamp}-{seq:03}-{slug}")
+    }
+
     /// Crea y guarda un snapshot nuevo generando ID y marcas de tiempo automáticamente.
     pub fn create_and_save(
         &self,
@@ -64,10 +72,29 @@ impl BackupStore {
         previous_state: BackupPreviousState,
     ) -> Result<BackupRecord, String> {
         let item_name = item_name.into();
-        let (created_at_utc, created_at_local, file_stamp) = current_timestamps();
-        let seq = NEXT_SEQ.fetch_add(1, Ordering::Relaxed);
-        let slug = sanitize_slug(&item_name);
-        let id = format!("{file_stamp}-{seq:03}-{slug}");
+        let id = self.next_backup_id(&item_name);
+        self.create_with_id_and_save(
+            id,
+            category,
+            item_name,
+            target_id,
+            change_summary,
+            previous_state,
+        )
+    }
+
+    /// Crea y guarda un snapshot reutilizando un ID ya reservado para exportar `.reg` o `.xml`.
+    pub fn create_with_id_and_save(
+        &self,
+        id: String,
+        category: EntryCategory,
+        item_name: impl Into<String>,
+        target_id: impl Into<String>,
+        change_summary: impl Into<String>,
+        previous_state: BackupPreviousState,
+    ) -> Result<BackupRecord, String> {
+        let item_name = item_name.into();
+        let (created_at_utc, created_at_local, _) = current_timestamps();
         let snapshot = BackupSnapshot {
             id,
             created_at_utc,
@@ -189,6 +216,94 @@ pub fn describe_previous_state(state: &BackupPreviousState) -> String {
             "{} · Servicio {service_name}",
             ServiceStartMode::label(*previous_start_mode)
         ),
+        BackupPreviousState::DeletedStartupRegistry {
+            hive,
+            run_subkey,
+            value_name,
+            raw_command,
+            ..
+        } => format!(
+            "Recrear valor {}\\{run_subkey}\\{value_name} ({raw_command})",
+            hive.short_name()
+        ),
+        BackupPreviousState::DeletedStartupFile {
+            original_path,
+            moved_backup_path,
+            ..
+        } => format!("Devolver {moved_backup_path} -> {original_path}"),
+        BackupPreviousState::DeletedScheduledTask {
+            task_path,
+            xml_backup_file,
+        } => format!("Recrear tarea {task_path} desde {xml_backup_file}"),
+        BackupPreviousState::DeletedService {
+            service_name,
+            reg_backup_file,
+            ..
+        } => format!("Importar servicio {service_name} desde {reg_backup_file}"),
+    }
+}
+
+pub fn reg_backup_file_path(backups_dir: &Path, backup_id: &str) -> PathBuf {
+    backups_dir.join(format!("{}.reg", sanitize_filename(backup_id)))
+}
+
+pub fn xml_backup_file_path(backups_dir: &Path, backup_id: &str) -> PathBuf {
+    backups_dir.join(format!("{}.xml", sanitize_filename(backup_id)))
+}
+
+pub fn startup_removed_dir(backups_dir: &Path) -> PathBuf {
+    backups_dir.join("startup_removed")
+}
+
+pub fn startup_removed_file_path(backups_dir: &Path, backup_id: &str, file_name: &str) -> PathBuf {
+    let safe_name: String = file_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.' || c == ' ' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    startup_removed_dir(backups_dir).join(format!("{}_{}", sanitize_filename(backup_id), safe_name))
+}
+
+/// Mueve un archivo entre carpetas o unidades usando copia + borrado si `rename` cruza discos.
+pub fn move_file_preserving(src: &Path, dst: &Path) -> Result<(), String> {
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent).map_err(|err| {
+            format!(
+                "No se pudo crear la carpeta destino ({}): {err}",
+                parent.display()
+            )
+        })?;
+    }
+    match fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(rename_err) => {
+            if rename_err.kind() == std::io::ErrorKind::PermissionDenied {
+                return Err(format!(
+                    "Acceso denegado al mover {}: {rename_err}",
+                    src.display()
+                ));
+            }
+            fs::copy(src, dst).map_err(|copy_err| {
+                format!(
+                    "No se pudo respaldar el archivo {} en {}: {copy_err}",
+                    src.display(),
+                    dst.display()
+                )
+            })?;
+            fs::remove_file(src).map_err(|rm_err| {
+                let _ = fs::remove_file(dst);
+                format!(
+                    "No se pudo mover {} (error al quitar origen): {rm_err}",
+                    src.display()
+                )
+            })?;
+            Ok(())
+        }
     }
 }
 
@@ -347,5 +462,40 @@ mod tests {
             civil_datetime_from_unix(1_700_000_000),
             (2023, 11, 14, 22, 13, 20)
         );
+    }
+
+    #[test]
+    fn generates_delete_backup_paths_and_moves_startup_files_reversibly() {
+        let dir = temp_test_dir("delete_paths");
+        let backups_dir = dir.join("backups");
+        let id = "20261229-001-TestItem";
+
+        assert_eq!(
+            reg_backup_file_path(&backups_dir, id),
+            backups_dir.join("20261229-001-TestItem.reg")
+        );
+        assert_eq!(
+            xml_backup_file_path(&backups_dir, id),
+            backups_dir.join("20261229-001-TestItem.xml")
+        );
+        let moved = startup_removed_file_path(&backups_dir, id, "Orphan App.lnk");
+        assert_eq!(
+            moved,
+            backups_dir
+                .join("startup_removed")
+                .join("20261229-001-TestItem_Orphan App.lnk")
+        );
+
+        let src = dir.join("Orphan App.lnk");
+        fs::write(&src, b"dummy").unwrap();
+        move_file_preserving(&src, &moved).expect("debe mover a startup_removed");
+        assert!(!src.exists());
+        assert!(moved.is_file());
+
+        move_file_preserving(&moved, &src).expect("debe restaurar al origen");
+        assert!(src.is_file());
+        assert!(!moved.exists());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

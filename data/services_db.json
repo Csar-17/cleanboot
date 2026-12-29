@@ -1,1 +1,326 @@
-[]
+[
+  {
+    "nombre": "ArmouryCrateDownloadTool",
+    "tipo": "Servicio",
+    "categoria": "OEM / Hardware",
+    "descripcion": "Herramienta de descarga y actualización de ASUS Armoury Crate.",
+    "impacto": "Deja de buscar paquetes o descargas de Armoury Crate en segundo plano.",
+    "accion_sugerida": "Deshabilitar",
+    "riesgo": "Seguro",
+    "nota_efecto_secundario": "No afecta a Windows ni al audio/gráficos; solo impide descargas automáticas si usas Armoury Crate.",
+    "es_actualizador": true
+  },
+  {
+    "nombre": "OverwolfUpdater",
+    "tipo": "Servicio",
+    "categoria": "Actualizador",
+    "descripcion": "Servicio de actualización en segundo plano para Overwolf y complementos de juegos.",
+    "impacto": "Overwolf no se actualizará automáticamente en segundo plano.",
+    "accion_sugerida": "Deshabilitar",
+    "riesgo": "Seguro",
+    "nota_efecto_secundario": "Las aplicaciones de Overwolf seguirán abriendo manualmente, pero deberás actualizarlas al iniciar el cliente.",
+    "es_actualizador": true
+  },
+  {
+    "nombre": "CodexSandboxService.OpenAI.Codex",
+    "tipo": "Servicio",
+    "categoria": "Servicio de aplicación",
+    "descripcion": "Servicio de aislamiento (sandbox) en Windows utilizado por la app OpenAI Codex / ChatGPT.",
+    "impacto": "Si se pasa a Manual o se detiene, el entorno aislado de Codex puede tardar más o fallar hasta reiniciarse.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "Déjalo en Automático o Mantener si usas OpenAI Codex a diario; pásalo a Manual solo si lo usas de forma ocasional."
+  },
+  {
+    "nombre": "CoworkVMService",
+    "tipo": "Servicio",
+    "categoria": "Virtualización / Dev",
+    "descripcion": "Servicio de máquina virtual/entorno aislado utilizado por Claude Desktop (Cowork).",
+    "impacto": "Las funciones de ejecución aislada de Claude Desktop no arrancarán automáticamente al inicio.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "Si usas Claude Desktop con tareas locales/VM, podría requerir inicio manual del servicio o devolver error al abrir sesión."
+  },
+  {
+    "nombre": "AMD Crash Defender Service",
+    "tipo": "Servicio",
+    "categoria": "OEM / Hardware",
+    "descripcion": "Recopila diagnósticos ante cierres o cuelgues del controlador gráfico AMD Radeon.",
+    "impacto": "No envía ni registra volcados de fallo de GPU AMD ni intenta recuperación automática avanzada.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "El controlador de video sigue funcionando; solo pierdes los reportes de crash de AMD Adrenalin."
+  },
+  {
+    "nombre": "AMD External Events Utility",
+    "tipo": "Servicio",
+    "categoria": "OEM / Hardware",
+    "descripcion": "Gestiona eventos de pantalla, atajos y ajustes de AMD Radeon Software.",
+    "impacto": "Pueden dejar de responder algunos perfiles de pantalla o teclas rápidas de AMD Adrenalin.",
+    "accion_sugerida": "Mantener",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "Conviene mantenerlo si utilizas AMD Adrenalin, FreeSync o perfiles por juego."
+  },
+  {
+    "nombre": "BEService",
+    "tipo": "Servicio",
+    "categoria": "Juego / Anti-cheat",
+    "descripcion": "Servicio antitrampas BattlEye requerido por ciertos juegos multijugador.",
+    "impacto": "Los juegos protegidos con BattlEye no permitirán entrar a partidas en línea si está deshabilitado.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "En Manual permanece detenido sin consumir RAM hasta que un juego lo solicite."
+  },
+  {
+    "nombre": "com.docker.service",
+    "tipo": "Servicio",
+    "categoria": "Virtualización / Dev",
+    "descripcion": "Servicio principal de Docker Desktop para gestionar contenedores y backend WSL2/Hyper-V.",
+    "impacto": "Docker Desktop no podrá iniciar el motor de contenedores mientras esté deshabilitado.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "En Manual no consume recursos en reposo y Docker Desktop lo inicia cuando lo abres."
+  },
+  {
+    "nombre": "GameInputRedistService",
+    "tipo": "Servicio",
+    "categoria": "Juego / Anti-cheat",
+    "descripcion": "Servicio redistribuible de Microsoft GameInput para mandos y periféricos de juego.",
+    "impacto": "Juegos modernos o mandos que usen la API GameInput pueden perder detección hasta iniciar el servicio.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "Si juegas con mando en PC, conviene probar en Manual o mantenerlo activo."
+  },
+  {
+    "nombre": "GameInputSvc",
+    "tipo": "Servicio",
+    "categoria": "Juego / Anti-cheat",
+    "descripcion": "Servicio base de entrada GameInput integrado en Windows.",
+    "impacto": "Afecta al soporte unificado de mandos y teclados mediante GameInput.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "En Manual solo arranca bajo demanda cuando un juego solicita la API."
+  },
+  {
+    "nombre": "GamingServices",
+    "tipo": "Servicio",
+    "categoria": "Juego / Anti-cheat",
+    "descripcion": "Servicios de Xbox / Microsoft Store para instalar y ejecutar juegos de PC Game Pass.",
+    "impacto": "Los juegos de la app Xbox o Microsoft Store no abrirán si este servicio está deshabilitado.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "Si no usas PC Game Pass ni la app Xbox puedes pasarlo a Manual; si los usas a diario, déjalo en Automático."
+  },
+  {
+    "nombre": "DiagTrack",
+    "tipo": "Servicio",
+    "categoria": "Telemetría",
+    "descripcion": "Experiencias del usuario y telemetría asociadas de Microsoft Windows.",
+    "impacto": "Reduce el envío de diagnósticos y telemetría de uso hacia servidores de Microsoft.",
+    "accion_sugerida": "Deshabilitar",
+    "riesgo": "Seguro",
+    "nota_efecto_secundario": "Puede deshabilitar funciones de diagnóstico opcional y el programa Windows Insider."
+  },
+  {
+    "nombre": "dmwappushservice",
+    "tipo": "Servicio",
+    "categoria": "Telemetría",
+    "descripcion": "Servicio de enrutamiento de mensajes push WAP para administración de dispositivos.",
+    "impacto": "Desactiva la recepción de mensajes push MDM/telemetría corporativa.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Seguro",
+    "nota_efecto_secundario": "Solo necesario en equipos administrados por MDM/Intune empresarial."
+  },
+  {
+    "nombre": "MapsBroker",
+    "tipo": "Servicio",
+    "categoria": "Sistema Windows",
+    "descripcion": "Administrador de mapas descargados sin conexión de Windows.",
+    "impacto": "Las aplicaciones que usen mapas offline de Windows no actualizarán paquetes automáticamente.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Seguro",
+    "nota_efecto_secundario": "Sin impacto para navegadores web ni juegos; la app Mapas puede iniciarlo en Manual."
+  },
+  {
+    "nombre": "SysMain",
+    "tipo": "Servicio",
+    "categoria": "Sistema Windows",
+    "descripcion": "Precarga aplicaciones frecuentes en memoria RAM (antes Superfetch).",
+    "impacto": "Libera caché preventiva en RAM y reduce lecturas en segundo plano.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Seguro",
+    "nota_efecto_secundario": "En SSD NVMe suele aportar poca mejora; en discos HDD algunas apps pueden tardar un instante más al abrir."
+  },
+  {
+    "nombre": "WSearch",
+    "tipo": "Servicio",
+    "categoria": "Sistema Windows",
+    "descripcion": "Indexación de archivos y contenido para Windows Search.",
+    "impacto": "Detiene la indexación continua en disco y CPU.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "Las búsquedas en el Explorador de archivos y Outlook serán más lentas si pasas este servicio a Manual."
+  },
+  {
+    "nombre": "Spooler",
+    "tipo": "Servicio",
+    "categoria": "Sistema Windows",
+    "descripcion": "Cola de impresión de Windows para impresoras físicas y PDF.",
+    "impacto": "No podrás imprimir ni usar 'Microsoft Print to PDF' mientras esté detenido.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "Solo recomendable cambiarlo si no usas impresoras ni impresora virtual PDF en este equipo."
+  },
+  {
+    "nombre": "WSLService",
+    "tipo": "Servicio",
+    "categoria": "Virtualización / Dev",
+    "descripcion": "Servicio del Subsistema de Windows para Linux (WSL).",
+    "impacto": "Si se pasa a Manual, WSL arrancará solo cuando ejecutes una distribución o Docker.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "Los scripts al inicio que dependan de WSL inmediato podrían requerir un segundo adicional."
+  },
+  {
+    "nombre": "ClickToRunSvc",
+    "tipo": "Servicio",
+    "categoria": "Servicio de aplicación",
+    "descripcion": "Servicio de transmisión y mantenimiento de Microsoft Office Click-to-Run.",
+    "impacto": "Word, Excel y Outlook requieren este servicio activo para abrir.",
+    "accion_sugerida": "Mantener",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "Si lo deshabilitas, las aplicaciones de Microsoft Office mostrarán error al iniciarse."
+  },
+  {
+    "nombre": "edgeupdate",
+    "tipo": "Servicio",
+    "categoria": "Actualizador",
+    "descripcion": "Servicio de actualización automática de Microsoft Edge.",
+    "impacto": "Microsoft Edge dejará de actualizarse automáticamente en segundo plano.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Seguro",
+    "nota_efecto_secundario": "Puedes actualizar Edge manualmente desde edge://settings/help cuando quieras.",
+    "es_actualizador": true
+  },
+  {
+    "nombre": "edgeupdatem",
+    "tipo": "Servicio",
+    "categoria": "Actualizador",
+    "descripcion": "Servicio auxiliar de actualización de Microsoft Edge bajo demanda.",
+    "impacto": "Menor actividad de comprobación periódica de Edge.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Seguro",
+    "nota_efecto_secundario": "No impide usar Microsoft Edge; solo limita la comprobación automática.",
+    "es_actualizador": true
+  },
+  {
+    "nombre": "OneDrive Updater Service",
+    "tipo": "Servicio",
+    "categoria": "Actualizador",
+    "descripcion": "Servicio de actualización automática de Microsoft OneDrive.",
+    "impacto": "OneDrive no aplicará actualizaciones en segundo plano sin abrir la app.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Seguro",
+    "nota_efecto_secundario": "La sincronización de OneDrive sigue funcionando si usas el cliente.",
+    "es_actualizador": true
+  },
+  {
+    "nombre": "RtkAudioUniversalService",
+    "tipo": "Servicio",
+    "categoria": "OEM / Hardware",
+    "descripcion": "Servicio de efectos y consola de audio Realtek HD.",
+    "impacto": "La consola Realtek Audio Console y perfiles de micrófono/auriculares pueden dejar de funcionar.",
+    "accion_sugerida": "Mantener",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "Conviene mantenerlo si usas conectores analógicos Realtek o ecualización."
+  },
+  {
+    "nombre": "WMPNetworkSvc",
+    "tipo": "Servicio",
+    "categoria": "Sistema Windows",
+    "descripcion": "Comparte bibliotecas multimedia de Windows Media Player en red local (DLNA).",
+    "impacto": "Deja de publicar carpetas multimedia por DLNA desde Media Player.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Seguro",
+    "nota_efecto_secundario": "Sin impacto salvo que compartas música/vídeo por DLNA con Smart TVs."
+  },
+  {
+    "nombre": "XboxService",
+    "tipo": "Servicio",
+    "categoria": "Juego / Anti-cheat",
+    "descripcion": "Servicio de entrada Xbox para accesorios y funciones gaming.",
+    "impacto": "Botón guía o funciones extendidas de mandos Xbox pueden no responder hasta iniciar el servicio.",
+    "accion_sugerida": "Manual",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "Mantener en Automático si juegas habitualmente con mando Xbox en Windows."
+  },
+  {
+    "nombre": "GoogleUpdaterTask",
+    "tipo": "Tarea",
+    "patron": "*GoogleUpdaterTask*",
+    "categoria": "Actualizador",
+    "descripcion": "Tarea programada de actualización automática de Google Chrome / Google Update.",
+    "impacto": "Chrome no buscará actualizaciones automáticamente mediante esta tarea programada.",
+    "accion_sugerida": "Deshabilitar",
+    "riesgo": "Seguro",
+    "nota_efecto_secundario": "Recuerda actualizar Chrome manualmente desde Ayuda → Información de Google Chrome.",
+    "es_actualizador": true
+  },
+  {
+    "nombre": "OperaGXAutoupdate",
+    "tipo": "Tarea",
+    "patron": "*Opera*Autoupdate*",
+    "categoria": "Actualizador",
+    "descripcion": "Tarea programada de actualización automática de Opera / Opera GX.",
+    "impacto": "Opera GX no comprobará actualizaciones en segundo plano cuando el navegador esté cerrado.",
+    "accion_sugerida": "Deshabilitar",
+    "riesgo": "Seguro",
+    "nota_efecto_secundario": "El navegador seguirá funcionando normal y se actualizará al abrir 'Actualizar y recuperar'.",
+    "es_actualizador": true
+  },
+  {
+    "nombre": "OfficeAutomaticUpdates",
+    "tipo": "Tarea",
+    "patron": "\\Microsoft\\Office\\Office *Updates*",
+    "categoria": "Actualizador",
+    "descripcion": "Tareas de comprobación automática de actualizaciones para Microsoft Office.",
+    "impacto": "Office dejará de descargar parches automáticamente mediante tareas programadas.",
+    "accion_sugerida": "Deshabilitar",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "Deberás buscar actualizaciones manualmente desde Archivo → Cuenta en Office.",
+    "es_actualizador": true
+  },
+  {
+    "nombre": "AMDRyzenMasterSDKTask",
+    "tipo": "Tarea",
+    "patron": "\\AMDRyzenMasterSDKTask",
+    "categoria": "OEM / Hardware",
+    "descripcion": "Tarea vinculada al SDK/monitorización de AMD Ryzen Master.",
+    "impacto": "Algunas métricas de Ryzen Master o perfiles integrados en Adrenalin pueden no iniciar al arranque.",
+    "accion_sugerida": "EliminarSiNoSeUsa",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "Útil solo si utilizas AMD Ryzen Master o métricas de CPU dentro de Adrenalin."
+  },
+  {
+    "nombre": "AsusArmouryTasks",
+    "tipo": "Tarea",
+    "patron": "\\ASUS\\*",
+    "categoria": "OEM / Hardware",
+    "descripcion": "Tareas de servicios auxiliares OEM de ASUS (Armoury Crate, energía o cancelación de ruido).",
+    "impacto": "Desactiva funciones específicas de software ASUS al iniciar sesión.",
+    "accion_sugerida": "EliminarSiNoSeUsa",
+    "riesgo": "Seguro",
+    "nota_efecto_secundario": "Si usas teclado/ratón o iluminación ASUS Aura Sync, revisa antes de deshabilitar."
+  },
+  {
+    "nombre": "XblGameSaveTask",
+    "tipo": "Tarea",
+    "patron": "\\Microsoft\\XblGameSave\\*",
+    "categoria": "Juego / Anti-cheat",
+    "descripcion": "Sincronización periódica de partidas guardadas en la nube de Xbox Live.",
+    "impacto": "Las partidas guardadas locales pueden no sincronizarse en segundo plano cuando cierres un juego.",
+    "accion_sugerida": "Mantener",
+    "riesgo": "Depende",
+    "nota_efecto_secundario": "Solo deshabilitar si no juegas títulos de Microsoft Store / Xbox Game Pass."
+  }
+]

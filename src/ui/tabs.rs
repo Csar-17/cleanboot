@@ -83,7 +83,11 @@ pub fn show_top_bar(
                 let (icon_rect, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
                 icons::paint(Icon::ShieldBolt, ui.painter(), icon_rect, ACCENT);
                 ui.label(RichText::new("CleanBoot").size(16.0).strong().color(TEXT));
-                ui.label(RichText::new("v0.1").size(11.0).color(MUTED));
+                ui.label(
+                    RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                        .size(11.0)
+                        .color(MUTED),
+                );
 
                 ui.separator();
 
@@ -158,6 +162,22 @@ pub fn show_top_bar(
                         vec2(13.0, 13.0),
                     );
                     icons::paint(Icon::Export, ui.painter(), exp_icon_rect, ACCENT);
+
+                    let sug_btn =
+                        Button::new(RichText::new("    Sugerencias").color(ACCENT).strong())
+                            .fill(ACCENT_SOFT)
+                            .stroke(Stroke::new(1.0, ACCENT.linear_multiply(0.5)));
+                    let sug_resp = ui
+                        .add(sug_btn)
+                        .on_hover_text("Revisar elementos huérfanos y sugerencias curadas");
+                    let sug_icon_rect = egui::Rect::from_center_size(
+                        egui::pos2(sug_resp.rect.left() + 14.0, sug_resp.rect.center().y),
+                        vec2(13.0, 13.0),
+                    );
+                    icons::paint(Icon::Sparkles, ui.painter(), sug_icon_rect, ACCENT);
+                    if sug_resp.clicked() {
+                        action = Some(UiAction::OpenSuggestions);
+                    }
 
                     let refresh_label = if busy {
                         "    Cargando..."
@@ -664,8 +684,17 @@ fn paint_entry_row(
                     if binary_status == BinaryStatus::Missing {
                         badge(ui, "No encontrado", DANGER, DANGER_BG);
                     } else if let Some(comp) = company {
-                        let short_comp: String = comp.chars().take(24).collect();
-                        ui.label(RichText::new(short_comp).size(11.5).color(MUTED));
+                        ui.allocate_ui_with_layout(
+                            vec2(155.0, 20.0),
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.add(
+                                    Label::new(RichText::new(comp).size(11.5).color(MUTED))
+                                        .truncate(),
+                                )
+                                .on_hover_text(comp);
+                            },
+                        );
                     }
 
                     if protected {

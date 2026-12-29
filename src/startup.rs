@@ -472,6 +472,320 @@ pub fn restore_startup_approved(
 }
 
 #[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Construye los argumentos para exportar la clave del registro de inicio antes de borrar un valor.
+pub fn reg_export_args(
+    hive: RegistryHive,
+    subkey: &str,
+    dest_reg: &std::path::Path,
+) -> Vec<String> {
+    vec![
+        "export".to_owned(),
+        format!(r"{}\{subkey}", hive.short_name()),
+        dest_reg.to_string_lossy().into_owned(),
+        "/y".to_owned(),
+    ]
+}
+
+#[cfg(windows)]
+pub fn export_run_key_reg(
+    hive: RegistryHive,
+    subkey: &str,
+    dest_reg: &std::path::Path,
+) -> Result<(), StartupOpError> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    if let Some(parent) = dest_reg.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let args = reg_export_args(hive, subkey, dest_reg);
+    let output = Command::new("reg.exe")
+        .args(&args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|err| {
+            StartupOpError::Other(format!("No se pudo ejecutar reg.exe export: {err}"))
+        })?;
+    if !output.status.success() || !dest_reg.is_file() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return Err(StartupOpError::Other(format!(
+            "Error al exportar respaldo .reg de {}\\{subkey}: {} {}",
+            hive.short_name(),
+            stderr.trim(),
+            stdout.trim()
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn export_run_key_reg(
+    _hive: RegistryHive,
+    _subkey: &str,
+    _dest_reg: &std::path::Path,
+) -> Result<(), StartupOpError> {
+    Err(StartupOpError::Other(
+        "Solo disponible en Windows.".to_owned(),
+    ))
+}
+
+#[cfg(windows)]
+pub fn read_run_value_exact(
+    hive: RegistryHive,
+    subkey: &str,
+    value_name: &str,
+) -> Result<(bool, String), StartupOpError> {
+    use std::ptr;
+    use windows_sys::Win32::{
+        Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS},
+        System::Registry::{
+            HKEY, KEY_READ, KEY_WOW64_64KEY, REG_EXPAND_SZ, REG_SZ, RegCloseKey, RegOpenKeyExW,
+            RegQueryValueExW,
+        },
+    };
+
+    let root = hkey_from_hive(hive);
+    let subkey_w = crate::paths::to_wide(subkey);
+    let mut handle: HKEY = ptr::null_mut();
+    let open_status = unsafe {
+        RegOpenKeyExW(
+            root,
+            subkey_w.as_ptr(),
+            0,
+            KEY_READ | KEY_WOW64_64KEY,
+            &mut handle,
+        )
+    };
+    if open_status != ERROR_SUCCESS {
+        return Err(map_reg_error("RegOpenKeyExW", subkey, open_status));
+    }
+    struct Guard(HKEY);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { RegCloseKey(self.0) };
+            }
+        }
+    }
+    let _guard = Guard(handle);
+
+    let name_w = crate::paths::to_wide(value_name);
+    let mut val_type = 0u32;
+    let mut needed = 0u32;
+    let q1 = unsafe {
+        RegQueryValueExW(
+            handle,
+            name_w.as_ptr(),
+            ptr::null(),
+            &mut val_type,
+            ptr::null_mut(),
+            &mut needed,
+        )
+    };
+    if q1 != ERROR_SUCCESS && q1 != ERROR_MORE_DATA {
+        return Err(map_reg_error("RegQueryValueExW", value_name, q1));
+    }
+    let mut buf = vec![0u8; (needed as usize).max(2)];
+    let mut read_len = buf.len() as u32;
+    let q2 = unsafe {
+        RegQueryValueExW(
+            handle,
+            name_w.as_ptr(),
+            ptr::null(),
+            &mut val_type,
+            buf.as_mut_ptr(),
+            &mut read_len,
+        )
+    };
+    if q2 != ERROR_SUCCESS {
+        return Err(map_reg_error("RegQueryValueExW", value_name, q2));
+    }
+    if val_type != REG_SZ && val_type != REG_EXPAND_SZ {
+        return Err(StartupOpError::Other(format!(
+            "El valor {value_name} no es de tipo REG_SZ/REG_EXPAND_SZ."
+        )));
+    }
+    let byte_slice = &buf[..(read_len as usize).min(buf.len())];
+    let u16s: Vec<u16> = byte_slice
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .collect();
+    let trimmed = u16s.strip_suffix(&[0]).unwrap_or(&u16s);
+    Ok((val_type == REG_EXPAND_SZ, String::from_utf16_lossy(trimmed)))
+}
+
+#[cfg(not(windows))]
+pub fn read_run_value_exact(
+    _hive: RegistryHive,
+    _subkey: &str,
+    _value_name: &str,
+) -> Result<(bool, String), StartupOpError> {
+    Err(StartupOpError::Other(
+        "Solo disponible en Windows.".to_owned(),
+    ))
+}
+
+#[cfg(windows)]
+pub fn delete_run_value(
+    hive: RegistryHive,
+    subkey: &str,
+    value_name: &str,
+) -> Result<(), StartupOpError> {
+    use std::ptr;
+    use windows_sys::Win32::{
+        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
+        System::Registry::{
+            HKEY, KEY_SET_VALUE, KEY_WOW64_64KEY, RegCloseKey, RegDeleteValueW, RegOpenKeyExW,
+        },
+    };
+
+    let root = hkey_from_hive(hive);
+    let subkey_w = crate::paths::to_wide(subkey);
+    let mut handle: HKEY = ptr::null_mut();
+    let open_status = unsafe {
+        RegOpenKeyExW(
+            root,
+            subkey_w.as_ptr(),
+            0,
+            KEY_SET_VALUE | KEY_WOW64_64KEY,
+            &mut handle,
+        )
+    };
+    if open_status != ERROR_SUCCESS {
+        return Err(map_reg_error("RegOpenKeyExW", subkey, open_status));
+    }
+    struct Guard(HKEY);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { RegCloseKey(self.0) };
+            }
+        }
+    }
+    let _guard = Guard(handle);
+
+    let name_w = crate::paths::to_wide(value_name);
+    let del_status = unsafe { RegDeleteValueW(handle, name_w.as_ptr()) };
+    if del_status == ERROR_SUCCESS || del_status == ERROR_FILE_NOT_FOUND {
+        Ok(())
+    } else {
+        Err(map_reg_error("RegDeleteValueW", value_name, del_status))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn delete_run_value(
+    _hive: RegistryHive,
+    _subkey: &str,
+    _value_name: &str,
+) -> Result<(), StartupOpError> {
+    Err(StartupOpError::Other(
+        "Solo disponible en Windows.".to_owned(),
+    ))
+}
+
+#[cfg(windows)]
+#[allow(clippy::too_many_arguments)]
+pub fn restore_deleted_run_value(
+    hive: RegistryHive,
+    run_subkey: &str,
+    value_name: &str,
+    value_type_expand: bool,
+    raw_command: &str,
+    approved_subkey: Option<&str>,
+    had_approved: bool,
+    approved_bytes: Option<&[u8]>,
+) -> Result<(), StartupOpError> {
+    use std::ptr;
+    use windows_sys::Win32::{
+        Foundation::ERROR_SUCCESS,
+        System::Registry::{
+            HKEY, KEY_SET_VALUE, KEY_WOW64_64KEY, REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SZ,
+            RegCloseKey, RegCreateKeyExW, RegSetValueExW,
+        },
+    };
+
+    let root = hkey_from_hive(hive);
+    let subkey_w = crate::paths::to_wide(run_subkey);
+    let mut handle: HKEY = ptr::null_mut();
+    let create_status = unsafe {
+        RegCreateKeyExW(
+            root,
+            subkey_w.as_ptr(),
+            0,
+            ptr::null(),
+            REG_OPTION_NON_VOLATILE,
+            KEY_SET_VALUE | KEY_WOW64_64KEY,
+            ptr::null(),
+            &mut handle,
+            ptr::null_mut(),
+        )
+    };
+    if create_status != ERROR_SUCCESS {
+        return Err(map_reg_error("RegCreateKeyExW", run_subkey, create_status));
+    }
+    struct Guard(HKEY);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                unsafe { RegCloseKey(self.0) };
+            }
+        }
+    }
+    let _guard = Guard(handle);
+
+    let name_w = crate::paths::to_wide(value_name);
+    let data_w = crate::paths::to_wide(raw_command);
+    let byte_len = u32::try_from(data_w.len() * size_of::<u16>())
+        .map_err(|_| StartupOpError::Other("Valor demasiado largo.".to_owned()))?;
+    let reg_type = if value_type_expand {
+        REG_EXPAND_SZ
+    } else {
+        REG_SZ
+    };
+    let set_status = unsafe {
+        RegSetValueExW(
+            handle,
+            name_w.as_ptr(),
+            0,
+            reg_type,
+            data_w.as_ptr().cast::<u8>(),
+            byte_len,
+        )
+    };
+    if set_status != ERROR_SUCCESS {
+        return Err(map_reg_error("RegSetValueExW", value_name, set_status));
+    }
+
+    if let Some(sub) = approved_subkey {
+        restore_startup_approved(hive, sub, value_name, had_approved, approved_bytes)?;
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[allow(clippy::too_many_arguments)]
+pub fn restore_deleted_run_value(
+    _hive: RegistryHive,
+    _run_subkey: &str,
+    _value_name: &str,
+    _value_type_expand: bool,
+    _raw_command: &str,
+    _approved_subkey: Option<&str>,
+    _had_approved: bool,
+    _approved_bytes: Option<&[u8]>,
+) -> Result<(), StartupOpError> {
+    Err(StartupOpError::Other(
+        "Solo disponible en Windows.".to_owned(),
+    ))
+}
+
+#[cfg(windows)]
 fn hkey_from_hive(hive: RegistryHive) -> windows_sys::Win32::System::Registry::HKEY {
     use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
     match hive {
@@ -763,5 +1077,23 @@ mod tests {
 
         let fresh_disabled = encode_startup_approved(None, false);
         assert_eq!(fresh_disabled, [0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn builds_reg_export_args_for_run_backup() {
+        let args = reg_export_args(
+            RegistryHive::Hkcu,
+            RUN_SUBKEY,
+            std::path::Path::new(r"C:\Backups\item.reg"),
+        );
+        assert_eq!(
+            args,
+            vec![
+                "export",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                r"C:\Backups\item.reg",
+                "/y"
+            ]
+        );
     }
 }

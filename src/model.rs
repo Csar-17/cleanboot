@@ -303,6 +303,35 @@ pub enum BackupPreviousState {
         service_name: String,
         previous_start_mode: ServiceStartMode,
     },
+    DeletedStartupRegistry {
+        hive: RegistryHive,
+        run_subkey: String,
+        value_name: String,
+        value_type_expand: bool,
+        raw_command: String,
+        approved_subkey: Option<String>,
+        had_approved: bool,
+        approved_bytes: Option<Vec<u8>>,
+        reg_backup_file: Option<String>,
+    },
+    DeletedStartupFile {
+        original_path: String,
+        moved_backup_path: String,
+        file_name: String,
+        approved_hive: RegistryHive,
+        approved_subkey: String,
+        had_approved: bool,
+        approved_bytes: Option<Vec<u8>>,
+    },
+    DeletedScheduledTask {
+        task_path: String,
+        xml_backup_file: String,
+    },
+    DeletedService {
+        service_name: String,
+        display_name: String,
+        reg_backup_file: String,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

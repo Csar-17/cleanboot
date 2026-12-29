@@ -419,6 +419,216 @@ unsafe fn read_pwstr(ptr: windows_sys::core::PWSTR) -> String {
     }
 }
 
+pub fn service_registry_key(service_name: &str) -> String {
+    format!(r"HKLM\SYSTEM\CurrentControlSet\Services\{service_name}")
+}
+
+pub fn service_reg_export_args(service_name: &str, dest_reg: &std::path::Path) -> Vec<String> {
+    vec![
+        "export".to_owned(),
+        service_registry_key(service_name),
+        dest_reg.to_string_lossy().into_owned(),
+        "/y".to_owned(),
+    ]
+}
+
+pub fn service_reg_import_args(reg_file: &std::path::Path) -> Vec<String> {
+    vec!["import".to_owned(), reg_file.to_string_lossy().into_owned()]
+}
+
+/// Exporta la clave `HKLM\SYSTEM\CurrentControlSet\Services\<nombre>` a un `.reg` antes de borrar el servicio.
+pub fn export_service_registry(
+    service_name: &str,
+    dest_reg: &std::path::Path,
+) -> Result<(), ServiceOpError> {
+    #[cfg(not(windows))]
+    {
+        let _ = (service_name, dest_reg);
+        Err(ServiceOpError::Other(
+            "Solo disponible en Windows.".to_owned(),
+        ))
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        if let Some(parent) = dest_reg.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| {
+                ServiceOpError::Other(format!("No se pudo crear carpeta de respaldos: {err}"))
+            })?;
+        }
+        let args = service_reg_export_args(service_name, dest_reg);
+        let output = Command::new("reg.exe")
+            .args(&args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|err| {
+                ServiceOpError::Other(format!("No se pudo ejecutar reg.exe export: {err}"))
+            })?;
+        if !output.status.success() || !dest_reg.is_file() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            return Err(ServiceOpError::Other(format!(
+                "No se pudo exportar la clave del servicio {service_name}; borrado abortado. {} {}",
+                stderr.trim(),
+                stdout.trim()
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Elimina un servicio no protegido y detenido mediante Win32 `DeleteService`.
+pub fn delete_service(
+    service_name: &str,
+    run_state: ServiceRunState,
+    binary_path: Option<&str>,
+    company: Option<&str>,
+    start_mode: ServiceStartMode,
+) -> Result<(), ServiceOpError> {
+    if let Some(reason) = protection_reason(service_name, binary_path, company, start_mode) {
+        return Err(ServiceOpError::Protected(format!(
+            "Acción bloqueada: {service_name} ({reason})."
+        )));
+    }
+    if run_state != ServiceRunState::Stopped {
+        return Err(ServiceOpError::Other(format!(
+            "El servicio {service_name} sigue en estado '{}'. Detenlo o deshabilítalo antes de eliminarlo.",
+            run_state.label()
+        )));
+    }
+
+    #[cfg(not(windows))]
+    {
+        Err(ServiceOpError::Other(
+            "Solo disponible en Windows.".to_owned(),
+        ))
+    }
+
+    #[cfg(windows)]
+    {
+        use std::ptr;
+        use windows_sys::Win32::{
+            Foundation::ERROR_ACCESS_DENIED,
+            Storage::FileSystem::DELETE,
+            System::Services::{
+                CloseServiceHandle, DeleteService, OpenSCManagerW, OpenServiceW, SC_HANDLE,
+                SC_MANAGER_CONNECT,
+            },
+        };
+
+        struct ScGuard(SC_HANDLE);
+        impl Drop for ScGuard {
+            fn drop(&mut self) {
+                if !self.0.is_null() {
+                    unsafe { CloseServiceHandle(self.0) };
+                }
+            }
+        }
+
+        let scm = unsafe { OpenSCManagerW(ptr::null(), ptr::null(), SC_MANAGER_CONNECT) };
+        if scm.is_null() {
+            let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
+            if code == ERROR_ACCESS_DENIED {
+                return Err(ServiceOpError::AccessDenied(
+                    "Acceso denegado en SCM. Reinicia CleanBoot como administrador para eliminar servicios."
+                        .to_owned(),
+                ));
+            }
+            return Err(ServiceOpError::Other(format!(
+                "OpenSCManagerW falló: {}",
+                std::io::Error::from_raw_os_error(code as i32)
+            )));
+        }
+        let _scm_guard = ScGuard(scm);
+
+        let svc_w = crate::paths::to_wide(service_name);
+        let svc = unsafe { OpenServiceW(scm, svc_w.as_ptr(), DELETE) };
+        if svc.is_null() {
+            let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
+            if code == ERROR_ACCESS_DENIED {
+                return Err(ServiceOpError::AccessDenied(format!(
+                    "Acceso denegado al eliminar el servicio {service_name}. Reinicia CleanBoot como administrador."
+                )));
+            }
+            return Err(ServiceOpError::Other(format!(
+                "OpenServiceW({service_name}, DELETE) falló: {}",
+                std::io::Error::from_raw_os_error(code as i32)
+            )));
+        }
+        let _svc_guard = ScGuard(svc);
+
+        let ok = unsafe { DeleteService(svc) };
+        if ok == 0 {
+            let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32;
+            if code == ERROR_ACCESS_DENIED {
+                return Err(ServiceOpError::AccessDenied(format!(
+                    "Acceso denegado al llamar DeleteService para {service_name}."
+                )));
+            }
+            return Err(ServiceOpError::Other(format!(
+                "DeleteService({service_name}) falló: {}",
+                std::io::Error::from_raw_os_error(code as i32)
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Restaura un servicio eliminado importando su archivo `.reg` guardado.
+pub fn restore_service_from_reg(reg_file: &std::path::Path) -> Result<(), ServiceOpError> {
+    if !reg_file.is_file() {
+        return Err(ServiceOpError::Other(format!(
+            "No se encuentra el archivo de respaldo .reg: {}",
+            reg_file.display()
+        )));
+    }
+
+    #[cfg(not(windows))]
+    {
+        Err(ServiceOpError::Other(
+            "Solo disponible en Windows.".to_owned(),
+        ))
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let args = service_reg_import_args(reg_file);
+        let output = Command::new("reg.exe")
+            .args(&args)
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|err| {
+                ServiceOpError::Other(format!("No se pudo ejecutar reg.exe import: {err}"))
+            })?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let combined = format!("{stderr} {stdout}").trim().to_owned();
+        let lower = combined.to_ascii_lowercase();
+        if lower.contains("acceso denegado") || lower.contains("access is denied") {
+            return Err(ServiceOpError::AccessDenied(
+                "Acceso denegado al importar la clave de servicio en HKLM. Reinicia CleanBoot como administrador."
+                    .to_owned(),
+            ));
+        }
+        Err(ServiceOpError::Other(if combined.is_empty() {
+            "reg.exe import devolvió error.".to_owned()
+        } else {
+            combined
+        }))
+    }
+}
+
 /// Cambia el tipo de inicio de un servicio no protegido mediante `ChangeServiceConfigW`.
 pub fn set_service_start_mode(
     service_name: &str,
@@ -608,5 +818,23 @@ mod tests {
             Some(r"C:\Windows\System32\spoolsv.exe"),
             Some("Microsoft Corporation")
         ));
+    }
+
+    #[test]
+    fn builds_service_reg_backup_and_restore_commands() {
+        let reg_path = std::path::Path::new(r"C:\Backups\svc.reg");
+        assert_eq!(
+            service_reg_export_args("MiServicio", reg_path),
+            vec![
+                "export",
+                r"HKLM\SYSTEM\CurrentControlSet\Services\MiServicio",
+                r"C:\Backups\svc.reg",
+                "/y"
+            ]
+        );
+        assert_eq!(
+            service_reg_import_args(reg_path),
+            vec!["import", r"C:\Backups\svc.reg"]
+        );
     }
 }
